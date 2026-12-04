@@ -4,6 +4,28 @@ A Christmas card you dress with words. Hang letters and ornaments on a tree, lea
 
 There is no account and no server. The card is stored in the link itself, so whoever opens it sees the same tree and the same letter.
 
+## Preview
+
+![Decorating Word Tree](docs/preview/decorate.png)
+
+Hang words and ornaments, then set each one's color, size, and motion.
+
+![A letter on the tree](docs/preview/letter.png)
+
+The letter sits at the top left of the tree.
+
+![The letter, opened](docs/preview/letter-open.png)
+
+Open it to read who it is for, the note, and who sent it.
+
+![Turning the tree](docs/preview/demo.gif)
+
+Spin the tree. Words and ornaments travel around it, and the back is its own side.
+
+![The saved card](docs/preview/card.png)
+
+Saving an image keeps the tree, the envelope, and the note together.
+
 ## Make a card
 
 1. **Decorate.** Place words and ornaments on the tree. Spin it to use the front and the back. Each word can have its own font, color, size, thickness, and motion. The foliage can be green, lime, a mix of two colors, or a color you pick.
@@ -46,6 +68,28 @@ Vite and TypeScript. The tree is drawn on a canvas. Fonts come from Google Fonts
 글자로 꾸미는 크리스마스 카드입니다. 나무에 글자와 장식을 걸고, 편지를 남긴 뒤, 링크나 이미지로 보냅니다.
 
 계정이나 서버는 없습니다. 카드 내용이 링크 안에 들어 있어서, 그 링크를 열면 같은 나무와 같은 편지가 보입니다.
+
+## 미리보기
+
+![Word Tree를 꾸미는 화면](docs/preview/decorate.png)
+
+글자와 장식을 걸고, 색과 크기, 움직임을 고릅니다.
+
+![나무 위의 편지](docs/preview/letter.png)
+
+편지는 나무 왼쪽 위에 놓입니다.
+
+![열어 본 편지](docs/preview/letter-open.png)
+
+누르면 받는 사람, 하고 싶은 말, 보내는 사람이 보입니다.
+
+![트리를 돌리는 시연](docs/preview/demo.gif)
+
+트리를 돌리면 글자와 장식이 나무 주위를 돕니다. 뒷면도 따로 있습니다.
+
+![저장된 카드](docs/preview/card.png)
+
+이미지를 저장하면 나무, 봉투, 편지 내용이 한 장에 남습니다.
 
 ## 카드 만들기
 
