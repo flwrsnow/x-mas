@@ -1,4 +1,4 @@
-import type { Glyph } from './types'
+import { defaultGlyphColor, type Glyph, type GlyphKind } from './types'
 
 /** Layered fir tiers (normalized). Keep in sync with treeView.drawSilhouette */
 export const TREE_TIERS = [
@@ -8,6 +8,26 @@ export const TREE_TIERS = [
 ] as const
 
 export const TRUNK = { y0: 0.76, y1: 0.9, half: 0.055 } as const
+
+export function treeHalfAt(y: number): number {
+  for (const tier of TREE_TIERS) {
+    if (y >= tier.y0 && y <= tier.y1) {
+      return halfAt(y, tier.y0, tier.y1, tier.half0, tier.half1)
+    }
+  }
+  if (y >= TRUNK.y0 && y <= TRUNK.y1) return TRUNK.half
+  let nearest: (typeof TREE_TIERS)[number] = TREE_TIERS[0]
+  let dist = Infinity
+  for (const tier of TREE_TIERS) {
+    const d = y < tier.y0 ? tier.y0 - y : y - tier.y1
+    if (d >= 0 && d < dist) {
+      dist = d
+      nearest = tier
+    }
+  }
+  const yClamp = Math.min(nearest.y1, Math.max(nearest.y0, y))
+  return halfAt(yClamp, nearest.y0, nearest.y1, nearest.half0, nearest.half1)
+}
 
 function halfAt(y: number, y0: number, y1: number, half0: number, half1: number) {
   const t = (y - y0) / (y1 - y0)
@@ -96,7 +116,7 @@ export function seedBaseGlyphs(): Glyph[] {
       phase: Math.random() * Math.PI * 2,
       rot: (Math.random() - 0.5) * 12,
       angle: 0,
-      color: text === '★' || text === '별' ? '#e6c27a' : '#efe6d6',
+      color: defaultGlyphColor('text', text),
       motion: 'sway',
       alpha: 1,
     })
@@ -109,21 +129,24 @@ export function createGlyph(
   pos: { x: number; y: number },
   freePlace = false,
   angle = 0,
+  kind: GlyphKind = 'text',
 ): Glyph {
   const trimmed = text.trim()
   const resolved = resolvePos(pos.x, pos.y, freePlace)
+  const shape = kind !== 'text'
   return {
     id: `g-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     text: trimmed,
     x: resolved.x,
     y: resolved.y,
-    size: trimmed.length <= 1 ? 1 : trimmed.length <= 4 ? 0.85 : 0.7,
+    size: shape ? 1 : trimmed.length <= 1 ? 1 : trimmed.length <= 4 ? 0.85 : 0.7,
     phase: Math.random() * Math.PI * 2,
     rot: (Math.random() - 0.5) * 16,
     angle,
-    color: trimmed === '★' || trimmed === '별' ? '#e6c27a' : '#efe6d6',
+    color: defaultGlyphColor(kind, trimmed),
     motion: 'sway',
     alpha: 1,
+    kind,
   }
 }
 

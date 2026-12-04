@@ -1,10 +1,18 @@
-import { facingAmount, resolvePos, wrapAngle } from './treeLayout'
-import type { Experiments, Glyph } from './types'
-import { DEFAULT_EXPERIMENTS } from './types'
+import { paintOrnament } from './ornaments'
+import { resolvePos, treeHalfAt, wrapAngle } from './treeLayout'
+import type { Experiments, FoliageMode, Glyph, GlyphKind } from './types'
+import {
+  DEFAULT_EXPERIMENTS,
+  DEFAULT_GLYPH_FONT,
+  FOLIAGE_GREEN,
+  FOLIAGE_LIME,
+  defaultGlyphColor,
+} from './types'
 
 export type TreeParams = {
   sway: number
   sparkle: number
+  glow: number
 }
 
 export type TreeMode = 'view' | 'select' | 'place'
@@ -25,11 +33,16 @@ export class TreeView {
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
   private glyphs: Glyph[] = []
-  private params: TreeParams = { sway: 0.45, sparkle: 0.35 }
+  private params: TreeParams = { sway: 0.45, sparkle: 0.35, glow: 0 }
   private experiments: Experiments = { ...DEFAULT_EXPERIMENTS }
+  private foliage: FoliageMode = 'green'
+  private foliageColor = '#3d6fbf'
+  private foliageMixA = FOLIAGE_GREEN
+  private foliageMixB = FOLIAGE_LIME
   private selectedId: string | null = null
   private mode: TreeMode = 'select'
   private pendingText = ''
+  private pendingKind: GlyphKind = 'text'
   private ghost: { x: number; y: number; valid: boolean } | null = null
   private draggingId: string | null = null
   private rotating = false
@@ -50,6 +63,8 @@ export class TreeView {
   private handlers: PointerHandlers = {}
   private onResize = () => this.resize()
   private ro: ResizeObserver | null = null
+  /** Hide editor chrome (selection, turntable labels) for export frames */
+  private captureClean = false
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -99,6 +114,16 @@ export class TreeView {
     this.experiments = exp
   }
 
+  setFoliage(mode: FoliageMode, color?: string, mixB?: string) {
+    this.foliage = mode
+    if (mode === 'mix') {
+      if (color) this.foliageMixA = color
+      if (mixB) this.foliageMixB = mixB
+    } else if (color) {
+      this.foliageColor = color
+    }
+  }
+
   setSelected(id: string | null) {
     this.selectedId = id
   }
@@ -118,9 +143,10 @@ export class TreeView {
     return this.displayRotation
   }
 
-  setMode(mode: TreeMode, pendingText = '') {
+  setMode(mode: TreeMode, pendingText = '', pendingKind: GlyphKind = 'text') {
     this.mode = mode
     this.pendingText = pendingText
+    this.pendingKind = pendingKind
     this.ghost = null
     this.canvas.style.cursor =
       mode === 'place' ? 'crosshair' : mode === 'view' ? 'ew-resize' : 'grab'
@@ -147,6 +173,30 @@ export class TreeView {
     window.removeEventListener('resize', this.onResize)
     this.ro?.disconnect()
     this.ro = null
+  }
+
+  getCanvas() {
+    return this.canvas
+  }
+
+  /** One clean PNG frame of the live tree (no selection / place chrome). */
+  async snapshotPng(): Promise<Blob> {
+    const prevSelected = this.selectedId
+    const prevMode = this.mode
+    const prevGhost = this.ghost
+    this.captureClean = true
+    this.selectedId = null
+    this.mode = 'view'
+    this.ghost = null
+    this.draw(performance.now() - this.start)
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      this.canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('snapshot failed'))), 'image/png')
+    })
+    this.captureClean = false
+    this.selectedId = prevSelected
+    this.mode = prevMode
+    this.ghost = prevGhost
+    return blob
   }
 
   private nudgeRotation(delta: number) {
@@ -252,13 +302,18 @@ export class TreeView {
     }
   }
 
+  /** Place the glyph on the cone. x is where it sat on the face you were looking at. */
   private project(g: Glyph): { x: number; y: number; facing: number } {
-    const facing = facingAmount(g.angle ?? 0, this.displayRotation)
-    // smoother depth curve (not linear squash)
-    const depth = 0.18 + 0.82 * Math.pow(Math.max(0, facing), 0.85)
+    const tier = Math.max(0.04, treeHalfAt(g.y))
+    const outside = Math.abs(g.x - 0.5) > tier + 0.01
+    const half = outside ? Math.max(tier, Math.abs(g.x - 0.5)) : tier
+    const local = Math.max(-1, Math.min(1, (g.x - 0.5) / half))
+    const beta = Math.asin(local)
+    const rel = wrapAngle((g.angle ?? 0) + beta - this.displayRotation)
+    const facing = Math.cos(rel)
     return {
-      x: 0.5 + (g.x - 0.5) * depth,
-      y: g.y - (1 - Math.abs(facing)) * 0.008,
+      x: 0.5 + Math.sin(rel) * half,
+      y: g.y - Math.abs(Math.sin(rel)) * 0.014,
       facing,
     }
   }
@@ -333,10 +388,8 @@ export class TreeView {
     if (!this.draggingId) return
     const g = this.glyphs.find((item) => item.id === this.draggingId)
     if (!g) return
-    const facing = facingAmount(g.angle ?? 0, this.displayRotation)
-    if (facing < 0.22) return
-    const localX = 0.5 + (x - 0.5) / Math.max(facing, 0.22)
-    const resolved = resolvePos(localX, y, this.experiments.freePlace)
+    if (this.project(g).facing < 0.12) return
+    const resolved = resolvePos(x, y, this.experiments.freePlace)
     this.handlers.onMove?.(this.draggingId, resolved.x, resolved.y)
     if (this.experiments.trail) {
       this.trails.push({
@@ -378,58 +431,50 @@ export class TreeView {
     const h = this.canvas.clientHeight
     const t = elapsedMs / 1000
     const rot = this.displayRotation
-    const cosR = Math.cos(rot)
-    const sinR = Math.sin(rot)
 
     ctx.clearRect(0, 0, w, h)
     this.drawAtmosphere(w, h, t, rot)
-    this.drawTurntable(w, h, rot)
+    if (!this.captureClean) this.drawTurntable(w, h, rot)
 
-    // Strong foreshortening so the body clearly turns (side ≈ thin)
-    const widthScale = 0.42 + 0.58 * Math.abs(cosR)
-    const shear = sinR * 0.12
     ctx.save()
-    ctx.translate(w * 0.5, h * 0.015)
-    // shearX: makes the cone lean as it spins
-    ctx.transform(widthScale, 0, shear * widthScale, 1, 0, 0)
-    ctx.translate(-w * 0.5, 0)
-
     if (this.experiments.showSilhouette) {
       this.drawSilhouette(w, h, this.mode === 'place' && !this.experiments.freePlace, t, rot)
     }
     if (this.experiments.snow) this.drawSnow(w, h, t)
     this.drawTrails(w, h)
+    ctx.restore()
 
-    const sorted = [...this.glyphs].sort(
-      (a, b) => facingAmount(a.angle ?? 0, rot) - facingAmount(b.angle ?? 0, rot),
-    )
+    const sorted = [...this.glyphs].sort((a, b) => this.project(a).facing - this.project(b).facing)
     for (const g of sorted) {
-      const facing = facingAmount(g.angle ?? 0, rot)
-      if (facing < 0.04) continue
-      const alpha = 0.15 + 0.85 * Math.pow(Math.max(0, facing), 1.1)
-      this.drawGlyph(g, w, h, t, this.selectedId === g.id, alpha)
+      const facing = this.project(g).facing
+      if (facing < 0.05) continue
+      const ornament = (g.kind ?? 'text') !== 'text'
+      const alpha = ornament
+        ? 0.82 + 0.18 * Math.pow(Math.max(0, facing), 1.05)
+        : 0.78 + 0.22 * Math.pow(Math.max(0, facing), 1.05)
+      this.drawGlyph(g, w, h, t, !this.captureClean && this.selectedId === g.id, alpha)
     }
 
-    if (this.mode === 'place' && this.ghost && this.pendingText) {
+    if (!this.captureClean && this.mode === 'place' && this.ghost && this.pendingText) {
       const ghostGlyph: Glyph = {
         id: 'ghost',
         text: this.pendingText,
         x: this.ghost.x,
         y: this.ghost.y,
-        size: this.pendingText.length <= 1 ? 1 : 0.85,
+        size: this.pendingKind === 'text' && this.pendingText.length > 1 ? 0.85 : 1,
         phase: 0,
         rot: 0,
         angle: rot,
-        color: '#e6c27a',
+        color: defaultGlyphColor(this.pendingKind, this.pendingText),
         motion: 'still',
         alpha: 1,
+        kind: this.pendingKind,
       }
       this.drawGlyph(ghostGlyph, w, h, t, true, this.ghost.valid ? 0.92 : 0.35)
       const p = this.project(ghostGlyph)
       this.drawPlaceRing(p.x * w, p.y * h, this.ghost.valid)
     }
 
-    ctx.restore()
     this.drawVignette(w, h)
   }
 
@@ -445,7 +490,7 @@ export class TreeView {
     // plate
     ctx.beginPath()
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(12, 22, 18, 0.65)'
+    ctx.fillStyle = 'rgba(255, 252, 248, 0.62)'
     ctx.fill()
     ctx.strokeStyle = 'rgba(230, 194, 122, 0.28)'
     ctx.lineWidth = 1.25
@@ -493,7 +538,7 @@ export class TreeView {
     ctx.fillStyle = 'rgba(180, 200, 190, 0.45)'
     ctx.fill()
 
-    ctx.font = '600 11px Syne, system-ui, sans-serif'
+    ctx.font = '400 12px "Gowun Dodum", sans-serif'
     ctx.fillStyle = 'rgba(230, 194, 122, 0.75)'
     ctx.textAlign = 'center'
     ctx.fillText('앞', fx, fy - 10)
@@ -505,32 +550,43 @@ export class TreeView {
 
   private drawAtmosphere(w: number, h: number, t: number, rot: number) {
     const ctx = this.ctx
-    // night wash
-    const base = ctx.createLinearGradient(0, 0, 0, h)
-    base.addColorStop(0, 'rgba(18, 36, 30, 0.15)')
-    base.addColorStop(0.55, 'rgba(0,0,0,0)')
-    base.addColorStop(1, 'rgba(6, 12, 10, 0.35)')
-    ctx.fillStyle = base
+    const sky = ctx.createLinearGradient(0, 0, 0, h)
+    sky.addColorStop(0, '#8eb6d6')
+    sky.addColorStop(0.38, '#d7e7f2')
+    sky.addColorStop(0.68, '#f6f1e6')
+    sky.addColorStop(1, '#f3efe6')
+    ctx.fillStyle = sky
     ctx.fillRect(0, 0, w, h)
 
-    // warm lamp glow — shifts slightly with rotation
+    const berry = ctx.createRadialGradient(w * 0.08, h * 0.08, 8, w * 0.08, h * 0.12, w * 0.42)
+    berry.addColorStop(0, 'rgba(196, 64, 74, 0.16)')
+    berry.addColorStop(1, 'rgba(196, 64, 74, 0)')
+    ctx.fillStyle = berry
+    ctx.fillRect(0, 0, w, h)
+
+    const pine = ctx.createRadialGradient(w * 0.96, h * 0.02, 8, w, 0, w * 0.4)
+    pine.addColorStop(0, 'rgba(46, 120, 78, 0.18)')
+    pine.addColorStop(1, 'rgba(46, 120, 78, 0)')
+    ctx.fillStyle = pine
+    ctx.fillRect(0, 0, w, h)
+
     const gx = w * (0.5 + Math.sin(rot) * 0.04)
-    const glow = ctx.createRadialGradient(gx, h * 0.36, 6, gx, h * 0.48, w * 0.58)
-    const pulse = 0.22 + Math.sin(t * 0.55) * 0.04
-    glow.addColorStop(0, `rgba(232, 198, 120, ${pulse})`)
-    glow.addColorStop(0.35, 'rgba(90, 120, 80, 0.14)')
-    glow.addColorStop(1, 'rgba(0,0,0,0)')
+    const glow = ctx.createRadialGradient(gx, h * 0.28, 6, gx, h * 0.42, w * 0.55)
+    const pulse = 0.28 + Math.sin(t * 0.55) * 0.06
+    glow.addColorStop(0, `rgba(255, 214, 140, ${pulse})`)
+    glow.addColorStop(0.45, 'rgba(255, 236, 200, 0.12)')
+    glow.addColorStop(1, 'rgba(255, 236, 200, 0)')
     ctx.fillStyle = glow
     ctx.fillRect(0, 0, w, h)
 
-    // floating motes
     for (const m of this.motes) {
       const mx = (m.x + Math.sin(t * 0.25 + m.phase) * 0.03) * w
       const my = (m.y + Math.cos(t * 0.2 + m.phase) * 0.02) * h
-      ctx.globalAlpha = 0.15 + Math.sin(t + m.phase) * 0.1
-      ctx.fillStyle = '#f0e2c0'
+      const snow = m.phase > 2
+      ctx.globalAlpha = (snow ? 0.55 : 0.35) + Math.sin(t + m.phase) * 0.12
+      ctx.fillStyle = snow ? '#ffffff' : '#fff1c9'
       ctx.beginPath()
-      ctx.arc(mx, my, m.s, 0, Math.PI * 2)
+      ctx.arc(mx, my, m.s * (snow ? 1.35 : 1), 0, Math.PI * 2)
       ctx.fill()
     }
     ctx.globalAlpha = 1
@@ -540,7 +596,7 @@ export class TreeView {
     const ctx = this.ctx
     const v = ctx.createRadialGradient(w * 0.5, h * 0.45, w * 0.25, w * 0.5, h * 0.5, w * 0.78)
     v.addColorStop(0, 'rgba(0,0,0,0)')
-    v.addColorStop(1, 'rgba(4, 10, 8, 0.45)')
+    v.addColorStop(1, 'rgba(70, 110, 140, 0.16)')
     ctx.fillStyle = v
     ctx.fillRect(0, 0, w, h)
   }
@@ -582,28 +638,58 @@ export class TreeView {
     const py = projected.y * h + oy
     const sizeMul = motion === 'pulse' && !freeze ? twinkle : 1
     const depthSize = 0.72 + 0.28 * Math.max(0, projected.facing)
-    const fontPx = Math.max(
-      11,
-      Math.min(w, h) * 0.035 * g.size * sizeMul * depthSize * (g.text.length <= 1 ? 1.35 : 1),
-    )
+    const textScale = (g.kind ?? 'text') === 'text' && g.text.length <= 1 ? 1.35 : 1
+    const fontPx = Math.max(11, Math.min(w, h) * 0.035 * g.size * sizeMul * depthSize * textScale)
 
     ctx.save()
     ctx.translate(px, py)
     ctx.rotate(((g.rot + rotExtra) * Math.PI) / 180)
+    const isText = (g.kind ?? 'text') === 'text'
     ctx.globalAlpha =
-      (g.alpha ?? 1) * (motion === 'pulse' ? Math.min(1, twinkle) : twinkle) * alphaMul
-    ctx.font = `${g.text.length <= 2 ? 500 : 600} ${fontPx}px "Cormorant Garamond", serif`
+      (g.alpha ?? 1) *
+      (isText ? 1 : motion === 'pulse' ? Math.min(1, twinkle) : twinkle) *
+      alphaMul
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillStyle = g.color ?? '#efe6d6'
+    ctx.fillStyle = g.color ?? '#fffaf3'
     if (selected) {
-      ctx.shadowColor = 'rgba(230, 194, 122, 0.9)'
-      ctx.shadowBlur = 18
-    } else {
-      ctx.shadowColor = 'rgba(0,0,0,0.4)'
+      ctx.shadowColor = 'rgba(255, 220, 140, 0.95)'
+      ctx.shadowBlur = 16
+    } else if (!isText) {
+      ctx.shadowColor = 'rgba(40, 60, 40, 0.28)'
       ctx.shadowBlur = 8
     }
-    ctx.fillText(g.text, 0, 0)
+    if (isText) {
+      const family = g.font || DEFAULT_GLYPH_FONT
+      ctx.font = `400 ${fontPx}px "${family}", sans-serif`
+      const weight = Math.max(0, Math.min(1, g.weight ?? 0.18))
+      ctx.lineJoin = 'round'
+      ctx.miterLimit = 2
+      if (weight > 0.02) {
+        ctx.lineWidth = fontPx * 0.2 * weight
+        ctx.strokeStyle = g.color ?? '#fffaf3'
+        ctx.strokeText(g.text, 0, 0)
+      }
+      ctx.shadowBlur = 0
+      ctx.fillText(g.text, 0, 0)
+    } else {
+      const r = fontPx * 1.28
+      const glowAmt = Math.max(0, Math.min(1, this.params.glow ?? 0))
+      if (glowAmt > 0.01) {
+        ctx.save()
+        ctx.shadowBlur = 0
+        const glow = ctx.createRadialGradient(0, r * 0.04, r * 0.15, 0, r * 0.04, r * 1.15)
+        glow.addColorStop(0, `rgba(255, 252, 244, ${0.96 * glowAmt})`)
+        glow.addColorStop(0.58, `rgba(255, 248, 232, ${0.72 * glowAmt})`)
+        glow.addColorStop(1, 'rgba(255, 248, 232, 0)')
+        ctx.fillStyle = glow
+        ctx.beginPath()
+        ctx.arc(0, r * 0.04, r * 1.15, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+      }
+      paintOrnament(ctx, g.kind ?? 'sparkle', r, g.color ?? '#fffaf3', t, g.phase)
+    }
     ctx.restore()
   }
 
@@ -614,7 +700,7 @@ export class TreeView {
       ctx.save()
       ctx.globalAlpha = tr.a
       ctx.fillStyle = tr.color
-      ctx.font = '500 12px "Cormorant Garamond", serif'
+      ctx.font = '400 13px "Gowun Dodum", sans-serif'
       ctx.textAlign = 'center'
       ctx.fillText(tr.text, tr.x * w, tr.y * h)
       ctx.restore()
@@ -653,201 +739,304 @@ export class TreeView {
   private drawSilhouette(w: number, h: number, highlight: boolean, t: number, rot: number) {
     const ctx = this.ctx
     const sinR = Math.sin(rot)
-    const cosR = Math.cos(rot)
-    const lightSide = sinR
     ctx.save()
 
     // ground shadow stretches with yaw
     ctx.beginPath()
-    ctx.ellipse(w * 0.5 + sinR * w * 0.02, h * 0.905, w * (0.26 + 0.06 * Math.abs(cosR)), h * 0.028, sinR * 0.15, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.4)'
+    ctx.ellipse(w * 0.5 + sinR * w * 0.02, h * 0.905, w * 0.3, h * 0.028, sinR * 0.12, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(70, 100, 120, 0.2)'
     ctx.fill()
 
     // snow skirt
     ctx.beginPath()
     ctx.ellipse(w * 0.5, h * 0.895, w * 0.33, h * 0.032, 0, 0, Math.PI * 2)
     const snowGrad = ctx.createRadialGradient(w * 0.5, h * 0.88, 4, w * 0.5, h * 0.9, w * 0.33)
-    snowGrad.addColorStop(0, 'rgba(245, 238, 224, 0.28)')
-    snowGrad.addColorStop(1, 'rgba(245, 238, 224, 0.06)')
+    snowGrad.addColorStop(0, 'rgba(255, 252, 248, 0.96)')
+    snowGrad.addColorStop(1, 'rgba(226, 236, 244, 0.72)')
     ctx.fillStyle = snowGrad
     ctx.fill()
 
-    const tiers = [
-      { y0: 0.065, y1: 0.3, half1: 0.175, z: 0 },
-      { y0: 0.24, y1: 0.52, half1: 0.285, z: 1 },
-      { y0: 0.46, y1: 0.755, half1: 0.395, z: 2 },
-    ]
-
-    // Far side volume (darker twin) — reads as the back of the cone swinging by
-    ctx.save()
-    ctx.translate(-sinR * w * 0.045, h * 0.008)
-    ctx.globalAlpha = 0.35 + 0.25 * (1 - Math.abs(cosR))
-    for (const tier of tiers) {
-      this.drawFirTier(w, h, tier.y0, tier.y1, tier.half1 * 0.92, false, tier.z, -lightSide, t, true)
+    type Sprig = {
+      facing: number
+      y: number
+      radius: number
+      rel: number
+      shade: number
+      seed: number
+      back: boolean
+      tone: number
     }
+    const sprigs: Sprig[] = []
+    const whorls = 16
+    for (let i = 0; i < whorls; i++) {
+      const y = 0.08 + (i / (whorls - 1)) * 0.67
+      const radius = treeHalfAt(y) * 0.98
+      const count = i < 3 ? 6 : i < 8 ? 8 : 9
+      const spin = i * 0.71
+      for (let k = 0; k < count; k++) {
+        const world = spin + (k / count) * Math.PI * 2
+        const rel = wrapAngle(world - rot)
+        sprigs.push({
+          facing: Math.cos(rel),
+          y,
+          radius,
+          rel,
+          shade: 1,
+          seed: i * 19 + k * 5 + 1,
+          back: Math.cos(world) < -0.05,
+          tone: k % 2,
+        })
+        if ((i + k) % 2 === 0) {
+          const worldIn = world + Math.PI / count
+          const relIn = wrapAngle(worldIn - rot)
+          sprigs.push({
+            facing: Math.cos(relIn),
+            y: y - 0.01,
+            radius: radius * 0.7,
+            rel: relIn,
+            shade: 0.82,
+            seed: i * 19 + k * 5 + 8,
+            back: Math.cos(worldIn) < -0.05,
+            tone: (k + 1) % 2,
+          })
+        }
+      }
+    }
+    sprigs.sort((a, b) => a.facing - b.facing)
+
+    const trunkAt = Math.max(0, sprigs.findIndex((s) => s.facing > 0.04))
+    for (let i = 0; i < sprigs.length; i++) {
+      if (i === trunkAt) {
+        this.drawWrappedLights(w, h, t, highlight, rot, 'back')
+        this.drawTrunk(w, h, rot)
+      }
+      this.drawBough(w, h, sprigs[i], highlight)
+    }
+    this.drawWrappedLights(w, h, t, highlight, rot, 'front')
+    this.drawStar(w * 0.5 + sinR * w * 0.012, h * 0.048, Math.min(w, h) * 0.042, highlight, t)
+
     ctx.restore()
+  }
 
-    // Near / main body with parallax per tier
-    for (const tier of tiers) {
-      const shift = sinR * (0.012 + tier.z * 0.014) * w
-      ctx.save()
-      ctx.translate(shift, 0)
-      this.drawFirTier(w, h, tier.y0, tier.y1, tier.half1, highlight, tier.z, lightSide, t, false)
-      ctx.restore()
-    }
-
-    // vertical rim (silhouette edge) when near side view
-    const rimStrength = Math.pow(1 - Math.abs(cosR), 1.4)
-    if (rimStrength > 0.05) {
-      const rimX = w * (0.5 + Math.sign(sinR || 1) * 0.02)
-      const rim = ctx.createLinearGradient(rimX - 8, 0, rimX + 8, 0)
-      rim.addColorStop(0, 'rgba(0,0,0,0)')
-      rim.addColorStop(0.5, `rgba(220, 235, 200, ${0.35 * rimStrength})`)
-      rim.addColorStop(1, 'rgba(0,0,0,0)')
-      ctx.fillStyle = rim
-      ctx.fillRect(rimX - 10, h * 0.08, 20, h * 0.7)
-    }
-
-    // trunk leans with spin
-    const trunkShift = sinR * w * 0.018
-    const trunkGrad = ctx.createLinearGradient(w * 0.46 + trunkShift, h * 0.75, w * 0.56 + trunkShift, h * 0.9)
-    trunkGrad.addColorStop(0, 'rgba(110, 78, 52, 0.85)')
-    trunkGrad.addColorStop(0.45, 'rgba(78, 52, 34, 0.9)')
-    trunkGrad.addColorStop(1, 'rgba(42, 28, 18, 0.92)')
+  private drawTrunk(w: number, h: number, rot: number) {
+    const ctx = this.ctx
+    const shift = Math.sin(rot) * w * 0.02
+    const lit = Math.cos(rot)
+    const trunkGrad = ctx.createLinearGradient(w * 0.45 + shift, h * 0.74, w * 0.57 + shift, h * 0.9)
+    trunkGrad.addColorStop(0, `rgba(${90 + lit * 30}, ${64 + lit * 16}, 42, 0.92)`)
+    trunkGrad.addColorStop(0.5, 'rgba(72, 48, 32, 0.94)')
+    trunkGrad.addColorStop(1, 'rgba(38, 24, 16, 0.95)')
     ctx.beginPath()
-    ctx.moveTo(w * 0.462 + trunkShift, h * 0.752)
-    ctx.quadraticCurveTo(w * 0.5 + trunkShift, h * 0.77, w * 0.538 + trunkShift, h * 0.752)
-    ctx.lineTo(w * 0.555 + trunkShift * 1.2, h * 0.9)
-    ctx.quadraticCurveTo(w * 0.5 + trunkShift, h * 0.915, w * 0.445 + trunkShift * 1.2, h * 0.9)
+    ctx.moveTo(w * 0.458 + shift, h * 0.748)
+    ctx.quadraticCurveTo(w * 0.5 + shift, h * 0.768, w * 0.542 + shift, h * 0.748)
+    ctx.lineTo(w * 0.562 + shift * 1.15, h * 0.9)
+    ctx.quadraticCurveTo(w * 0.5 + shift, h * 0.918, w * 0.438 + shift * 1.15, h * 0.9)
     ctx.closePath()
     ctx.fillStyle = trunkGrad
     ctx.fill()
-
-    this.drawGarland(w, h, t, highlight, rot)
-    this.drawStar(w * 0.5 + sinR * w * 0.01, h * 0.048, Math.min(w, h) * 0.032, highlight, t)
-
-    ctx.restore()
   }
 
-  private drawFirTier(
+  /** One bough on the cone. `facing` 1 is toward the camera, -1 is the far side. */
+  private drawBough(
     w: number,
     h: number,
-    y0: number,
-    y1: number,
-    half1: number,
+    s: {
+      facing: number
+      y: number
+      radius: number
+      rel: number
+      shade: number
+      seed: number
+      back: boolean
+      tone: number
+    },
     highlight: boolean,
-    depth: number,
-    lightSide: number,
-    t: number,
-    isBack: boolean,
   ) {
-    const ctx = this.ctx
-    const topY = y0 * h
-    const botY = y1 * h
-    const left = 0.5 - half1
-    const right = 0.5 + half1
-    const scallops = 6 + depth * 2
-
-    const buildPath = () => {
-      ctx.beginPath()
-      ctx.moveTo(w * 0.5, topY)
-      ctx.lineTo(w * right, botY - h * 0.02)
-      for (let i = 0; i < scallops; i++) {
-        const t0 = i / scallops
-        const t1 = (i + 1) / scallops
-        const x0 = right - (right - left) * t0
-        const x1 = right - (right - left) * t1
-        const midX = (x0 + x1) / 2
-        const valley = botY + h * (0.02 + (i % 2) * 0.012 + Math.sin(i + depth) * 0.004)
-        ctx.quadraticCurveTo(w * midX, valley, w * x1, botY - h * 0.01)
-      }
-      ctx.lineTo(w * left, botY - h * 0.02)
-      ctx.closePath()
-    }
-
-    buildPath()
-    const fill = ctx.createLinearGradient(
-      w * (0.5 - 0.25 * lightSide),
-      topY,
-      w * (0.5 + 0.3 * lightSide),
-      botY,
+    const vary = this.leafVary(s.seed, s.back)
+    const side = Math.sin(s.rel)
+    const skirt = Math.max(0, Math.min(1, (s.y - 0.64) / 0.12))
+    const skirtScale = 1 - skirt * (s.back ? 0.48 : 0.34)
+    const depth = 1 + s.facing * (s.back ? 0.05 : 0.1)
+    const radius = s.radius * depth * (0.9 + vary.reach * 0.14) * skirtScale
+    const tipX = w * (0.5 + side * radius)
+    const tipY =
+      h * (s.y + (s.back ? 0.04 : 0.024) * vary.droop * (1 - skirt * 0.55)) +
+      h * Math.max(0, s.facing) * 0.01
+    const rootX = w * (0.5 + side * radius * (s.back ? 0.18 : 0.08))
+    const rootY = h * (s.y - (s.back ? 0.016 : 0.026))
+    const tang =
+      w * radius * (s.back ? 0.26 : 0.34) +
+      w * radius * (s.back ? 0.28 : 0.48) * Math.abs(s.facing)
+    const lit = Math.max(
+      0,
+      Math.min(1, (0.26 + 0.56 * s.facing - 0.05 * side) * s.shade * (s.back ? 0.78 : 1) + (highlight ? 0.04 : 0)),
     )
-    const a = isBack ? 0.4 : highlight ? 0.74 : 0.64
-    if (isBack) {
-      fill.addColorStop(0, `rgba(20, 36, 28, ${a})`)
-      fill.addColorStop(1, `rgba(8, 16, 12, ${a + 0.1})`)
-    } else {
-      fill.addColorStop(0, `rgba(${90 + depth * 8}, ${140 - depth * 6}, ${100}, ${a})`)
-      fill.addColorStop(0.45, `rgba(${48 + depth * 6}, ${92 - depth * 4}, ${68}, ${a + 0.05})`)
-      fill.addColorStop(1, `rgba(18, ${42 - depth * 2}, 28, ${a + 0.1})`)
-    }
-    ctx.fillStyle = fill
-    ctx.fill()
-
-    if (!isBack) {
-      buildPath()
-      ctx.strokeStyle = highlight ? 'rgba(230, 194, 122, 0.22)' : 'rgba(160, 190, 150, 0.12)'
-      ctx.lineWidth = 1
-      ctx.stroke()
-
-      ctx.beginPath()
-      ctx.moveTo(w * 0.5, topY + h * 0.012)
-      ctx.lineTo(w * (0.5 - half1 * (0.55 - lightSide * 0.15)), botY - h * 0.05)
-      ctx.lineTo(w * 0.5, botY - h * 0.07)
-      ctx.closePath()
-      ctx.fillStyle = `rgba(200, 230, 180, ${0.07 + depth * 0.02 + Math.abs(lightSide) * 0.04})`
-      ctx.fill()
-
-      ctx.strokeStyle = `rgba(245, 238, 224, ${0.2 + Math.sin(t + depth) * 0.05})`
-      ctx.lineWidth = 2
-      ctx.lineCap = 'round'
-      for (let i = 0; i < scallops; i += 2) {
-        const t0 = i / scallops
-        const t1 = (i + 0.55) / scallops
-        const x0 = right - (right - left) * t0
-        const x1 = right - (right - left) * t1
-        const yCap = botY - h * 0.01
-        ctx.beginPath()
-        ctx.moveTo(w * x0, yCap)
-        ctx.quadraticCurveTo(w * ((x0 + x1) / 2), yCap - h * 0.012, w * x1, yCap)
-        ctx.stroke()
-      }
+    const base = this.leafColor(s.tone)
+    const clumps = vary.clumps
+    for (let k = 0; k < clumps; k++) {
+      const u = clumps === 1 ? 0 : (k - (clumps - 1) / 2) / ((clumps - 1) / 2)
+      const fork = vary.fork && k === clumps - 1 ? vary.bulge : 0
+      this.fillSprig(
+        rootX,
+        rootY,
+        tipX + tang * u * (s.back ? 0.28 : 0.34) + tang * fork * 0.12,
+        tipY + Math.abs(u) * h * (s.back ? 0.016 : 0.008),
+        tang *
+          (s.back ? 0.3 : 0.38) *
+          vary.fat *
+          (1 - Math.abs(u) * 0.1) *
+          (1 + (1 - Math.abs(s.facing)) * 0.32),
+        lit * (1 - Math.abs(u) * 0.08),
+        s.facing > 0.4 && k === Math.floor(clumps / 2),
+        base,
+        vary,
+      )
     }
   }
 
-  private drawGarland(w: number, h: number, t: number, highlight: boolean, rot: number) {
+  /** Stable per leaf. Back-of-tree leaves droop more and stay narrower. */
+  private leafVary(seed: number, back: boolean) {
+    const n = (shift: number) => {
+      const x = Math.sin(seed * 12.9898 + shift * 78.233) * 43758.5453
+      return x - Math.floor(x)
+    }
+    return {
+      bulge: (n(1) * 2 - 1) * (back ? 1 : 0.55),
+      fat: (back ? 0.55 : 0.78) + n(2) * (back ? 0.3 : 0.4),
+      droop: (back ? 1.25 : 0.7) + n(3) * (back ? 0.6 : 0.4),
+      reach: (back ? 0.92 : 0.78) + n(4) * 0.3,
+      fork: n(5) > (back ? 0.42 : 0.74),
+      clumps: back ? (n(6) > 0.55 ? 2 : 1) : n(6) > 0.45 ? 3 : 2,
+    }
+  }
+
+  private leafColor(tone: number) {
+    if (this.foliage === 'lime') return FOLIAGE_LIME
+    if (this.foliage === 'custom') return this.foliageColor
+    if (this.foliage === 'mix') return tone % 2 === 0 ? this.foliageMixA : this.foliageMixB
+    return FOLIAGE_GREEN
+  }
+
+  private fillSprig(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    width: number,
+    lit: number,
+    tipBright: boolean,
+    base: string,
+    vary: { bulge: number; droop: number; reach: number },
+  ) {
     const ctx = this.ctx
-    const sinR = Math.sin(rot)
-    const absCos = Math.abs(Math.cos(rot))
+    const dx = (x1 - x0) * vary.reach
+    const dy = (y1 - y0) * vary.reach
+    const len = Math.hypot(dx, dy) || 1
+    let px = -dy / len
+    let py = dx / len
+    if (py < 0) {
+      px = -px
+      py = -py
+    }
+    const droop = Math.min(22, len * 0.1) * vary.droop
+    const b = vary.bulge
+    const xT = x0 + dx
+    const yT = y0 + dy
+    const up = 0.46 + b * 0.08
+    const down = 0.52 - b * 0.06
+    ctx.beginPath()
+    ctx.moveTo(x0, y0)
+    ctx.quadraticCurveTo(
+      x0 + dx * 0.4 - px * width * up,
+      y0 + dy * 0.34 - py * width * up,
+      xT - px * width * 0.06,
+      yT - py * width * 0.04,
+    )
+    ctx.quadraticCurveTo(
+      xT + px * droop * 0.15,
+      yT + py * (width * 0.08 + droop * 0.85),
+      x0 + dx * 0.56 + px * width * down,
+      y0 + dy * 0.6 + py * (width * down + droop * 0.28),
+    )
+    ctx.quadraticCurveTo(
+      x0 + dx * 0.18 + px * width * 0.22,
+      y0 + dy * 0.22 + py * droop * 0.15,
+      x0,
+      y0,
+    )
+    ctx.closePath()
+    const g = ctx.createLinearGradient(x0, y0, xT, yT + droop)
+    g.addColorStop(0, this.firTone(base, lit * 0.5))
+    g.addColorStop(0.62, this.firTone(base, lit))
+    g.addColorStop(1, this.firTone(base, Math.min(1, lit + (tipBright ? 0.22 : 0.06))))
+    ctx.fillStyle = g
+    ctx.fill()
+  }
+
+  private firTone(hex: string, lit: number) {
+    const t = Math.max(0, Math.min(1, lit))
+    const h = hex.replace('#', '')
+    const v = Number.parseInt(h.slice(0, 6), 16)
+    const r = (v >> 16) & 255
+    const g = (v >> 8) & 255
+    const b = v & 255
+    const shade = 0.26 + 0.74 * t
+    const lift = t * t * 0.28
+    const ch = (c: number, light: number) => Math.max(0, Math.min(255, Math.round(c * shade + light * lift)))
+    return `rgb(${ch(r, 244)},${ch(g, 255)},${ch(b, 220)})`
+  }
+
+  private drawWrappedLights(
+    w: number,
+    h: number,
+    t: number,
+    highlight: boolean,
+    rot: number,
+    pass: 'back' | 'front',
+  ) {
+    const ctx = this.ctx
     const rows = [
-      { y: 0.28, amp: 0.12, phase: 0 },
-      { y: 0.48, amp: 0.2, phase: 1.2 },
-      { y: 0.66, amp: 0.28, phase: 2.1 },
+      { y: 0.26, span: 0.05, turns: 1.15, phase: 0.3 },
+      { y: 0.44, span: 0.055, turns: 1.2, phase: 1.7 },
+      { y: 0.62, span: 0.06, turns: 1.25, phase: 2.8 },
     ]
     for (const row of rows) {
-      ctx.beginPath()
-      for (let i = 0; i <= 24; i++) {
-        const u = i / 24
-        const wrap = Math.sin((u - 0.5) * Math.PI)
-        const x = 0.5 + (u - 0.5) * 2 * row.amp * (0.7 + 0.3 * absCos) + sinR * 0.028 * wrap
-        const y = row.y + Math.sin(u * Math.PI * 2 + row.phase + rot) * 0.018
-        if (i === 0) ctx.moveTo(w * x, h * y)
-        else ctx.lineTo(w * x, h * y)
-      }
-      ctx.strokeStyle = highlight ? 'rgba(230, 194, 122, 0.4)' : 'rgba(230, 194, 122, 0.22)'
-      ctx.lineWidth = 1.25
-      ctx.stroke()
-
-      for (let i = 0; i <= 10; i++) {
-        const u = i / 10
-        const wrap = Math.sin((u - 0.5) * Math.PI)
-        const x = 0.5 + (u - 0.5) * 2 * row.amp * (0.7 + 0.3 * absCos) + sinR * 0.028 * wrap
-        const y = row.y + Math.sin(u * Math.PI * 2 + row.phase + rot) * 0.018
-        const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 2.5 + i + row.phase))
-        ctx.beginPath()
-        ctx.arc(w * x, h * y, 1.6 + (i % 3) * 0.4, 0, Math.PI * 2)
-        ctx.fillStyle = `rgba(240, 210, 130, ${0.3 * tw})`
-        ctx.fill()
+      let prev: { x: number; y: number; facing: number } | null = null
+      for (let i = 0; i <= 56; i++) {
+        const u = i / 56
+        const y = row.y + (u - 0.5) * row.span
+        const ang = row.phase + u * Math.PI * 2 * row.turns - rot
+        const facing = Math.cos(ang)
+        const show = pass === 'back' ? facing < 0.08 : facing >= 0.08
+        const rad = treeHalfAt(y) * 0.8 * (1 + facing * 0.1)
+        const x = w * (0.5 + Math.sin(ang) * rad)
+        const yy = h * (y + 0.012) + h * Math.max(0, facing) * 0.01
+        const prevShow = prev ? (pass === 'back' ? prev.facing < 0.08 : prev.facing >= 0.08) : false
+        if (prev && show && prevShow) {
+          ctx.beginPath()
+          ctx.moveTo(prev.x, prev.y)
+          ctx.lineTo(x, yy)
+          const alpha = pass === 'back' ? 0.16 : highlight ? 0.55 : 0.36
+          ctx.strokeStyle = `rgba(212, 168, 84, ${alpha})`
+          ctx.lineWidth = pass === 'front' ? 1.35 : 1
+          ctx.stroke()
+        }
+        if (show && i % 4 === 0) {
+          const tw = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(t * 2.4 + i + row.phase))
+          const bulbR = (pass === 'front' ? 2.7 : 2) + (i % 3) * 0.35
+          const alpha = (pass === 'back' ? 0.32 : 0.95) * tw
+          ctx.beginPath()
+          ctx.arc(x, yy, bulbR, 0, Math.PI * 2)
+          ctx.fillStyle = i % 5 === 0 ? `rgba(196, 48, 58, ${alpha})` : `rgba(255, 214, 130, ${alpha})`
+          ctx.fill()
+          if (pass === 'front') {
+            ctx.beginPath()
+            ctx.arc(x - bulbR * 0.28, yy - bulbR * 0.32, bulbR * 0.28, 0, Math.PI * 2)
+            ctx.fillStyle = `rgba(255,255,255,${0.75 * tw})`
+            ctx.fill()
+          }
+        }
+        prev = { x, y: yy, facing }
       }
     }
   }
