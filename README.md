@@ -1,6 +1,7 @@
 # Word Tree
 
 A Christmas card you dress with words. Hang letters and ornaments on a tree, leave a note, then send the whole thing as a link or an image.
+글자로 꾸미는 크리스마스 카드입니다. 나무에 글자와 장식을 걸고, 편지를 남긴 뒤, 링크나 이미지로 보냅니다.
 
 There is no account and no server. The card is stored in the link itself, so whoever opens it sees the same tree and the same letter.
 
