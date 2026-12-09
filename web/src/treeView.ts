@@ -639,7 +639,9 @@ export class TreeView {
     const sizeMul = motion === 'pulse' && !freeze ? twinkle : 1
     const depthSize = 0.72 + 0.28 * Math.max(0, projected.facing)
     const textScale = (g.kind ?? 'text') === 'text' && g.text.length <= 1 ? 1.35 : 1
-    const fontPx = Math.max(11, Math.min(w, h) * 0.035 * g.size * sizeMul * depthSize * textScale)
+    // A floor of 11px sat on top of the default size on a phone canvas, so the
+    // slider could grow a glyph but not shrink it.
+    const fontPx = Math.max(3, Math.min(w, h) * 0.035 * g.size * sizeMul * depthSize * textScale)
 
     ctx.save()
     ctx.translate(px, py)

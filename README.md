@@ -59,7 +59,7 @@ npm run preview  # serve the production build
 
 ## Share links
 
-A card is a small JSON payload, gzip-compressed and written into the URL hash (`#c/...`). Nothing is uploaded. The page reads that hash on load and rebuilds the tree.
+A card is a small JSON payload, gzip-compressed and written into the link as `?c=...`. Nothing is uploaded. The page reads that on load and rebuilds the tree. Older links that used `#c/...` still open.
 
 `web/vercel.json` sends every path back to `index.html`, so a static host can open the app from any route.
 
@@ -124,7 +124,7 @@ npm run preview   # 빌드 결과를 확인
 
 ## 공유 링크
 
-카드는 작은 JSON입니다. gzip으로 압축한 뒤 주소의 해시(`#c/...`)에 넣습니다. 서버로 올리지 않습니다. 페이지는 열릴 때 그 해시를 읽어 나무를 다시 그립니다.
+카드는 작은 JSON입니다. gzip으로 압축한 뒤 링크의 `?c=...`에 넣습니다. 서버로 올리지 않습니다. 페이지는 열릴 때 그 값을 읽어 나무를 다시 그립니다. 예전 `#c/...` 링크도 그대로 열립니다.
 
 `web/vercel.json`은 모든 경로를 `index.html`로 되돌립니다. 정적 호스팅에서도 어느 주소로 들어와도 앱이 열립니다.
 

@@ -22,11 +22,23 @@ export async function encodePayload(payload: CardPayload): Promise<string> {
   return toBase64Url(new Uint8Array(buf))
 }
 
-export async function decodePayload(hash: string): Promise<CardPayload | null> {
+/** Token from `?c=`, or from a legacy `#c/` link. Messengers drop the hash. */
+export function cardTokenFromLocation(href: string = window.location.href): string {
+  const url = new URL(href, 'http://localhost')
+  const query = url.searchParams.get('c')
+  if (query) return query
+  const hash = url.hash.replace(/^#/, '')
+  if (hash.startsWith('c/')) return hash.slice(2)
+  return ''
+}
+
+export async function decodePayload(token: string): Promise<CardPayload | null> {
   try {
-    const raw = hash.startsWith('#') ? hash.slice(1) : hash
-    if (!raw.startsWith('c/')) return null
-    const data = fromBase64Url(raw.slice(2))
+    let raw = token.trim()
+    if (raw.startsWith('#')) raw = raw.slice(1)
+    if (raw.startsWith('c/')) raw = raw.slice(2)
+    if (!raw) return null
+    const data = fromBase64Url(raw)
     const stream = new Blob([data.buffer as ArrayBuffer])
       .stream()
       .pipeThrough(new DecompressionStream('gzip'))
@@ -41,6 +53,7 @@ export async function decodePayload(hash: string): Promise<CardPayload | null> {
 
 export function buildShareUrl(encoded: string): string {
   const url = new URL(window.location.href)
-  url.hash = `c/${encoded}`
+  url.hash = ''
+  url.searchParams.set('c', encoded)
   return url.toString()
 }

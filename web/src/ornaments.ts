@@ -133,7 +133,7 @@ export function paintOrnament(
   t: number,
   phase: number,
 ) {
-  const r = Math.max(8, radius)
+  const r = Math.max(2.5, radius)
   const tw = 0.75 + 0.25 * Math.sin(t * 3 + phase)
   ctx.save()
   ctx.shadowBlur = 0

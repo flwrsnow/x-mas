@@ -1,5 +1,5 @@
 export type SharePayload = {
-  url: string
+  url?: string
   title?: string
   text?: string
   file?: File
@@ -10,13 +10,16 @@ export function canNativeShare(data?: SharePayload): boolean {
   if (!data) return true
   try {
     if (typeof navigator.canShare === 'function') {
-      const probe: ShareData = { title: data.title, text: data.text, url: data.url }
+      const probe: ShareData = {}
+      if (data.title) probe.title = data.title
+      if (data.text) probe.text = data.text
+      if (data.url) probe.url = data.url
       if (data.file) probe.files = [data.file]
       return navigator.canShare(probe)
     }
     return true
   } catch {
-    return Boolean(data.url || data.text)
+    return Boolean(data.url || data.text || data.file)
   }
 }
 
@@ -30,20 +33,30 @@ export function canShareFiles(): boolean {
   }
 }
 
+function captionWithoutLink(text: string | undefined, url: string): string | undefined {
+  if (!text) return undefined
+  const stripped = text.split(url).join('').replace(/\n{2,}/g, '\n').trim()
+  return stripped || undefined
+}
+
 export async function nativeShare(data: SharePayload): Promise<'shared' | 'dismissed' | 'unavailable'> {
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') return 'unavailable'
 
-  const base: ShareData = {
-    title: data.title,
-    text: data.text,
-    url: data.url,
-  }
-
+  // A URL in the same payload makes KakaoTalk and Messages drop the photo and
+  // show a link card instead. Send the picture first, with no link attached.
   const attempts: ShareData[] = []
-  if (data.file && canShareFiles()) {
-    attempts.push({ ...base, files: [data.file] })
+  if (data.file) {
+    const caption = captionWithoutLink(data.text, data.url ?? '')
+    if (caption) attempts.push({ files: [data.file], title: data.title, text: caption })
+    attempts.push({ files: [data.file], title: data.title })
   }
-  attempts.push(base)
+  if (data.url) {
+    attempts.push({
+      title: data.title,
+      text: data.text,
+      url: data.url,
+    })
+  }
 
   let lastErr: unknown
   for (const shareData of attempts) {
@@ -51,7 +64,7 @@ export async function nativeShare(data: SharePayload): Promise<'shared' | 'dismi
       !canNativeShare({
         title: shareData.title,
         text: shareData.text,
-        url: shareData.url ?? data.url,
+        url: shareData.url,
         file: shareData.files?.[0],
       })
     ) {
@@ -226,44 +239,80 @@ export async function buildCardImage(opts: {
   drawEnvelope(ctx, dx + dw * 0.045, dy + dh * 0.045, Math.min(196, dw * 0.2), opts.to)
 
   // message plate
-  const plateY = H * 0.72
+  const plateY = Math.round(H * 0.72)
   const plate = ctx.createLinearGradient(0, plateY, 0, H)
   plate.addColorStop(0, 'rgba(246, 241, 230, 0)')
-  plate.addColorStop(0.22, 'rgba(246, 241, 230, 0.88)')
-  plate.addColorStop(1, 'rgba(246, 241, 230, 0.97)')
+  plate.addColorStop(0.08, 'rgba(246, 241, 230, 0.94)')
+  plate.addColorStop(1, 'rgba(246, 241, 230, 0.98)')
   ctx.fillStyle = plate
   ctx.fillRect(0, plateY, W, H - plateY)
 
   const pad = 88
-  let y = plateY + 100
+  const maxTextWidth = W - pad * 2
+  const brandSize = 22
+  const brandTop = H - 64
+  const bottomLimit = brandTop - 48
+  const contentTop = plateY + 32
+  const toSize = 46
+  const fromSize = 28
+  let msgSize = 44
+  let leading = 58
 
   ctx.textAlign = 'center'
-  ctx.fillStyle = '#8d3a3a'
-  ctx.font = '400 48px "Gowun Dodum", sans-serif'
-  if (opts.to.trim()) {
-    ctx.fillText(`To. ${opts.to.trim()}`, W / 2, y)
-    y += 78
+  ctx.textBaseline = 'top'
+
+  type PlateLine = { kind: 'to' | 'msg' | 'from'; text: string }
+  const layoutLines = (): PlateLine[] => {
+    const parts: PlateLine[] = []
+    if (opts.to.trim()) parts.push({ kind: 'to', text: `To. ${opts.to.trim()}` })
+    ctx.font = `400 ${msgSize}px "Gowun Dodum", sans-serif`
+    const msg = opts.message.trim() || '따뜻한 연말 보내요.'
+    for (const line of wrapLines(ctx, msg, maxTextWidth, 8)) parts.push({ kind: 'msg', text: line })
+    if (opts.from.trim()) parts.push({ kind: 'from', text: `— ${opts.from.trim()}` })
+    return parts
+  }
+  const blockHeight = (parts: PlateLine[]) => {
+    let height = 0
+    for (const part of parts) {
+      if (part.kind === 'to') height += toSize + 16
+      else if (part.kind === 'msg') height += leading
+      else height += 12 + fromSize
+    }
+    return height
   }
 
-  ctx.fillStyle = '#2a241c'
-  ctx.font = '400 44px "Gowun Dodum", sans-serif'
-  const msg = opts.message.trim() || '따뜻한 연말 보내요.'
-  const lines = wrapLines(ctx, msg, W - pad * 2, 4)
-  for (const line of lines) {
-    ctx.fillText(line, W / 2, y)
-    y += 64
+  let parts = layoutLines()
+  while (contentTop + blockHeight(parts) > bottomLimit && msgSize > 30) {
+    msgSize -= 2
+    leading = Math.max(msgSize + 8, leading - 3)
+    parts = layoutLines()
   }
 
-  if (opts.from.trim()) {
-    y += 18
-    ctx.fillStyle = '#6d5b42'
-    ctx.font = '400 28px "Gowun Dodum", sans-serif'
-    ctx.fillText(`— ${opts.from.trim()}`, W / 2, y)
+  let y = contentTop
+  for (const part of parts) {
+    if (y >= bottomLimit) break
+    if (part.kind === 'to') {
+      ctx.fillStyle = '#8d3a3a'
+      ctx.font = `400 ${toSize}px "Gowun Dodum", sans-serif`
+      ctx.fillText(part.text, W / 2, y)
+      y += toSize + 16
+    } else if (part.kind === 'msg') {
+      ctx.fillStyle = '#2a241c'
+      ctx.font = `400 ${msgSize}px "Gowun Dodum", sans-serif`
+      ctx.fillText(part.text, W / 2, y)
+      y += leading
+    } else {
+      y += 12
+      ctx.fillStyle = '#6d5b42'
+      ctx.font = `400 ${fromSize}px "Gowun Dodum", sans-serif`
+      ctx.fillText(part.text, W / 2, y)
+      y += fromSize
+    }
   }
 
   ctx.fillStyle = '#8d6b3c'
-  ctx.font = '400 22px "Gowun Dodum", sans-serif'
-  ctx.fillText('Word Tree', W / 2, H - 64)
+  ctx.font = `400 ${brandSize}px "Gowun Dodum", sans-serif`
+  ctx.fillText('Word Tree', W / 2, brandTop)
 
   return new Promise((resolve, reject) => {
     out.toBlob((b) => (b ? resolve(b) : reject(new Error('card encode failed'))), 'image/png')

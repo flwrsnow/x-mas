@@ -1,7 +1,6 @@
-import { buildShareUrl, decodePayload, encodePayload } from './encode'
+import { buildShareUrl, cardTokenFromLocation, decodePayload, encodePayload } from './encode'
 import {
   buildCardImage,
-  canShareFiles,
   clipExtension,
   copyText,
   downloadBlob,
@@ -64,7 +63,7 @@ export class App {
   }
 
   async start() {
-    const payload = await decodePayload(window.location.hash)
+    const payload = await decodePayload(cardTokenFromLocation())
     if (payload) {
       this.applyPayload(payload)
       this.step = 'receive'
@@ -385,7 +384,7 @@ export class App {
           <p class="nameplate">전달</p>
           <div class="panel-body">
           <h2 class="panel-title">이 모습으로 전하기</h2>
-          <p class="help">화면의 나무가 상대에게 가는 카드입니다. 링크, 그림, 짧은 영상 중에서 고르세요.</p>
+          <p class="help">휴대폰의 공유하기는 카드 사진을 보냅니다. 링크 복사는 상대가 나무를 돌려 보는 주소입니다.</p>
           <div class="share-stack">
             ${
               support.native
@@ -442,7 +441,7 @@ export class App {
       </div>
       <p class="section-label">조정</p>
       <div class="sliders">
-        <label class="slider-row">크기 <input type="range" id="g-size" min="40" max="220" value="${Math.round(g.size * 100)}" /></label>
+        <label class="slider-row">크기 <input type="range" id="g-size" min="20" max="220" value="${Math.round(g.size * 100)}" /></label>
         ${
           (g.kind ?? 'text') === 'text'
             ? `<label class="slider-row">두께 <input type="range" id="g-weight" min="0" max="100" value="${Math.round((g.weight ?? 0.18) * 100)}" /></label>`
@@ -646,7 +645,10 @@ export class App {
 
     if (this.step === 'receive') {
       this.root.querySelector('#make-own')?.addEventListener('click', () => {
-        history.replaceState(null, '', window.location.pathname + window.location.search)
+        const next = new URL(window.location.href)
+        next.hash = ''
+        next.searchParams.delete('c')
+        history.replaceState(null, '', next.pathname + next.search)
         this.glyphs = seedBaseGlyphs()
         this.to = ''
         this.message = ''
@@ -934,7 +936,7 @@ export class App {
   private nudgeGlyph(id: string, patch: Partial<Glyph>) {
     this.glyphs = this.glyphs.map((g) => {
       if (g.id !== id) return g
-      const size = Math.min(2.2, Math.max(0.4, (patch.size ? g.size + patch.size : g.size) || g.size))
+      const size = Math.min(2.2, Math.max(0.2, g.size + (patch.size ?? 0)))
       return { ...g, ...patch, size: patch.size !== undefined ? size : g.size }
     })
     this.tree?.setGlyphs(this.glyphs)
@@ -1016,7 +1018,7 @@ export class App {
     try {
       const url = await this.ensureShareUrl()
       let file: File | undefined
-      if (this.tree && canShareFiles()) {
+      if (this.tree) {
         try {
           const frame = await this.tree.snapshotPng()
           const card = await buildCardImage({
