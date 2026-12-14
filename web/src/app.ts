@@ -54,7 +54,7 @@ export class App {
   private to = ''
   private message = ''
   private from = ''
-  private allowRemix = false
+  private allowRemix = true
   private tree: TreeView | null = null
   private toastTimer = 0
   private busy = false
