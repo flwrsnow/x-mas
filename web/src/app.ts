@@ -421,18 +421,29 @@ export class App {
       `
     }
 
+    const support = shareSupportLabel()
     return `
       <div class="panel-card">
         <p class="nameplate">도착</p>
         <div class="panel-body">
         <h2 class="panel-title">당신을 위한 나무</h2>
-        <p class="help">돌려 보며 앞면과 뒷면을 확인해 보세요. 왼쪽 위 편지를 누르면 열어 볼 수 있어요.</p>
+        <p class="help">돌려 보며 앞면과 뒷면을 확인해 보세요. 왼쪽 위 편지를 누르면 열어 볼 수 있어요. 카드 사진이나 짧은 영상으로도 저장할 수 있어요.</p>
+        <div class="share-stack">
+          <button type="button" class="btn primary" id="save-image" ${this.busy ? 'disabled' : ''}>이미지 저장</button>
+          ${
+            support.record
+              ? `<button type="button" class="btn ghost share-secondary" id="save-clip" ${
+                  this.busy ? 'disabled' : ''
+                }>짧은 영상 저장</button>`
+              : ''
+          }
+        </div>
         </div>
         <div class="actions sticky-end receive-actions">
-          <button type="button" class="btn primary" id="make-own">나도 만들기</button>
+          <button type="button" class="btn ghost" id="make-own" ${this.busy ? 'disabled' : ''}>나도 만들기</button>
           ${
             this.allowRemix
-              ? `<button type="button" class="btn ghost" id="fork-tree">이 트리 기반으로 새로 만들기</button>`
+              ? `<button type="button" class="btn ghost" id="fork-tree" ${this.busy ? 'disabled' : ''}>이 트리 기반으로 새로 만들기</button>`
               : ''
           }
         </div>
@@ -660,10 +671,14 @@ export class App {
     }
 
     if (this.step === 'receive') {
+      this.root.querySelector('#save-image')?.addEventListener('click', () => void this.saveImage())
+      this.root.querySelector('#save-clip')?.addEventListener('click', () => void this.saveClip())
       this.root.querySelector('#make-own')?.addEventListener('click', () => {
+        if (this.busy) return
         this.beginFreshCard()
       })
       this.root.querySelector('#fork-tree')?.addEventListener('click', () => {
+        if (this.busy) return
         this.beginFromReceivedTree()
       })
     }
@@ -1034,9 +1049,13 @@ export class App {
 
   private setBusy(busy: boolean) {
     this.busy = busy
-    this.root.querySelectorAll<HTMLButtonElement>('#native-share, #copy-link, #save-image, #save-clip, #back-compose').forEach((btn) => {
-      btn.disabled = busy
-    })
+    this.root
+      .querySelectorAll<HTMLButtonElement>(
+        '#native-share, #copy-link, #save-image, #save-clip, #back-compose, #make-own, #fork-tree',
+      )
+      .forEach((btn) => {
+        btn.disabled = busy
+      })
     const remix = this.root.querySelector<HTMLInputElement>('#allow-remix')
     if (remix) remix.disabled = busy
   }
