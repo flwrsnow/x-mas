@@ -704,7 +704,7 @@ export class App {
     this.to = ''
     this.message = ''
     this.from = ''
-    this.allowRemix = false
+    this.allowRemix = true
     this.resetEditorChrome()
     this.experiments = { ...DEFAULT_EXPERIMENTS }
     this.foliage = 'green'
@@ -723,7 +723,7 @@ export class App {
     this.to = ''
     this.message = ''
     this.from = ''
-    this.allowRemix = false
+    this.allowRemix = true
     this.resetEditorChrome()
     this.step = 'decorate'
     this.render()
