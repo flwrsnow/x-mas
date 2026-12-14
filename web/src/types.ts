@@ -168,6 +168,8 @@ export type CardPayload = {
   foliageColor?: string
   foliageMixA?: string
   foliageMixB?: string
+  /** When true, recipients can start a new card from this tree's look. */
+  allowRemix?: boolean
 }
 
 export type Step = 'decorate' | 'compose' | 'preview' | 'receive'

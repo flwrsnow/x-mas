@@ -892,6 +892,24 @@ input[type='range'] {
   background: var(--wood);
 }
 
+.receive-actions {
+  flex-direction: column;
+}
+
+.receive-actions .btn {
+  width: 100%;
+}
+
+.remix-opt {
+  margin-top: 0.55rem;
+  color: var(--ink);
+}
+
+.remix-hint {
+  margin: 0.1rem 0 0.55rem;
+  font-size: 0.78rem;
+}
+
 .share-stack {
   display: flex;
   flex-direction: column;

@@ -54,6 +54,7 @@ export class App {
   private to = ''
   private message = ''
   private from = ''
+  private allowRemix = false
   private tree: TreeView | null = null
   private toastTimer = 0
   private busy = false
@@ -93,6 +94,7 @@ export class App {
     this.foliageColor = p.foliageColor ?? '#3d6fbf'
     this.foliageMixA = p.foliageMixA ?? FOLIAGE_GREEN
     this.foliageMixB = p.foliageMixB ?? FOLIAGE_LIME
+    this.allowRemix = Boolean(p.allowRemix)
   }
 
   private payload(): CardPayload {
@@ -111,6 +113,7 @@ export class App {
       foliageColor: this.foliageColor,
       foliageMixA: this.foliageMixA,
       foliageMixB: this.foliageMixB,
+      allowRemix: this.allowRemix,
     }
   }
 
@@ -385,6 +388,11 @@ export class App {
           <div class="panel-body">
           <h2 class="panel-title">이 모습으로 전하기</h2>
           <p class="help">휴대폰의 공유하기는 카드 사진을 보냅니다. 링크 복사는 상대가 나무를 돌려 보는 주소입니다.</p>
+          <label class="toggle remix-opt">
+            <input type="checkbox" id="allow-remix" ${this.allowRemix ? 'checked' : ''} ${this.busy ? 'disabled' : ''} />
+            이 트리로 이어 꾸미기 허용
+          </label>
+          <p class="help remix-hint">켜 두면 받는 사람이 이 장식을 이어받아 새 카드를 만들 수 있어요.</p>
           <div class="share-stack">
             ${
               support.native
@@ -420,8 +428,13 @@ export class App {
         <h2 class="panel-title">당신을 위한 나무</h2>
         <p class="help">돌려 보며 앞면과 뒷면을 확인해 보세요. 왼쪽 위 편지를 누르면 열어 볼 수 있어요.</p>
         </div>
-        <div class="actions sticky-end">
+        <div class="actions sticky-end receive-actions">
           <button type="button" class="btn primary" id="make-own">나도 만들기</button>
+          ${
+            this.allowRemix
+              ? `<button type="button" class="btn ghost" id="fork-tree">이 트리 기반으로 새로 만들기</button>`
+              : ''
+          }
         </div>
       </div>
     `
@@ -637,6 +650,9 @@ export class App {
         this.step = 'compose'
         this.render()
       })
+      this.root.querySelector('#allow-remix')?.addEventListener('change', (e) => {
+        this.allowRemix = (e.target as HTMLInputElement).checked
+      })
       this.root.querySelector('#native-share')?.addEventListener('click', () => void this.shareNative())
       this.root.querySelector('#copy-link')?.addEventListener('click', () => void this.copyLink())
       this.root.querySelector('#save-image')?.addEventListener('click', () => void this.saveImage())
@@ -645,27 +661,57 @@ export class App {
 
     if (this.step === 'receive') {
       this.root.querySelector('#make-own')?.addEventListener('click', () => {
-        const next = new URL(window.location.href)
-        next.hash = ''
-        next.searchParams.delete('c')
-        history.replaceState(null, '', next.pathname + next.search)
-        this.glyphs = seedBaseGlyphs()
-        this.to = ''
-        this.message = ''
-        this.from = ''
-        this.selectedId = null
-        this.pendingWord = null
-        this.pendingKind = 'text'
-        this.experiments = { ...DEFAULT_EXPERIMENTS }
-        this.foliage = 'green'
-        this.foliageColor = '#3d6fbf'
-        this.foliageMixA = FOLIAGE_GREEN
-        this.foliageMixB = FOLIAGE_LIME
-        this.ornamentGlow = 0
-        this.step = 'decorate'
-        this.render()
+        this.beginFreshCard()
+      })
+      this.root.querySelector('#fork-tree')?.addEventListener('click', () => {
+        this.beginFromReceivedTree()
       })
     }
+  }
+
+  /** Drop the share token so refresh does not reopen the received card. */
+  private clearShareTokenFromUrl() {
+    const next = new URL(window.location.href)
+    next.hash = ''
+    next.searchParams.delete('c')
+    history.replaceState(null, '', next.pathname + next.search)
+  }
+
+  private resetEditorChrome() {
+    this.selectedId = null
+    this.pendingWord = null
+    this.pendingKind = 'text'
+  }
+
+  private beginFreshCard() {
+    this.clearShareTokenFromUrl()
+    this.glyphs = seedBaseGlyphs()
+    this.to = ''
+    this.message = ''
+    this.from = ''
+    this.allowRemix = false
+    this.resetEditorChrome()
+    this.experiments = { ...DEFAULT_EXPERIMENTS }
+    this.foliage = 'green'
+    this.foliageColor = '#3d6fbf'
+    this.foliageMixA = FOLIAGE_GREEN
+    this.foliageMixB = FOLIAGE_LIME
+    this.ornamentGlow = 0
+    this.step = 'decorate'
+    this.render()
+  }
+
+  /** Keep the received tree look; clear the letter so the next person writes their own. */
+  private beginFromReceivedTree() {
+    if (!this.allowRemix) return
+    this.clearShareTokenFromUrl()
+    this.to = ''
+    this.message = ''
+    this.from = ''
+    this.allowRemix = false
+    this.resetEditorChrome()
+    this.step = 'decorate'
+    this.render()
   }
 
   private bindSelectionEditor() {
@@ -991,6 +1037,8 @@ export class App {
     this.root.querySelectorAll<HTMLButtonElement>('#native-share, #copy-link, #save-image, #save-clip, #back-compose').forEach((btn) => {
       btn.disabled = busy
     })
+    const remix = this.root.querySelector<HTMLInputElement>('#allow-remix')
+    if (remix) remix.disabled = busy
   }
 
   private shareText(url: string) {
