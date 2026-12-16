@@ -146,7 +146,7 @@ export class App {
       <header class="hud">
         <div class="hud-brand">
           <p class="quest-kicker">겨울 의뢰</p>
-          <h1 class="brand">Word Tree</h1>
+          <h1 class="brand">Letter Tree</h1>
         </div>
         ${this.step !== 'receive' ? this.progressHtml() : '<p class="step-hint">도착한 편지</p>'}
         <button type="button" class="peek" id="peek" aria-pressed="${this.peeking}">${
@@ -155,7 +155,7 @@ export class App {
       </header>
       <div class="stage-wrap">
         <div class="stage ${this.pendingWord ? 'is-placing' : ''}" id="stage">
-          <canvas id="tree-canvas" aria-label="Word Tree"></canvas>
+          <canvas id="tree-canvas" aria-label="Letter Tree"></canvas>
           <div class="rotate-bar" id="rotate-bar">
             <button type="button" class="btn ghost rotate-btn" id="rot-left" aria-label="왼쪽으로 돌리기">‹</button>
             <div class="rotate-meta">
@@ -1062,7 +1062,7 @@ export class App {
 
   private shareText(url: string) {
     const who = this.to.trim() ? `${this.to.trim()}에게` : '당신에게'
-    return `Word Tree — ${who} 전하는 카드예요.\n${url}`
+    return `Letter Tree — ${who} 전하는 카드예요.\n${url}`
   }
 
   private async copyLink() {
@@ -1094,14 +1094,14 @@ export class App {
             message: this.message,
             from: this.from,
           })
-          file = new File([card], 'word-tree-card.png', { type: 'image/png' })
+          file = new File([card], 'letter-tree-card.png', { type: 'image/png' })
         } catch {
           file = undefined
         }
       }
 
       const result = await nativeShare({
-        title: 'Word Tree',
+        title: 'Letter Tree',
         text: this.shareText(url),
         url,
         file,
@@ -1136,7 +1136,7 @@ export class App {
         message: this.message,
         from: this.from,
       })
-      downloadBlob(card, 'word-tree-card.png')
+      downloadBlob(card, 'letter-tree-card.png')
       this.toast('이미지를 저장했어요')
     } catch {
       this.toast('이미지 저장에 실패했어요')
@@ -1151,7 +1151,7 @@ export class App {
     this.toast('약 3초 영상을 담고 있어요…')
     try {
       const blob = await recordCanvasClip(this.tree.getCanvas(), 2800)
-      downloadBlob(blob, `word-tree-card.${clipExtension(blob)}`)
+      downloadBlob(blob, `letter-tree-card.${clipExtension(blob)}`)
       this.toast('짧은 영상을 저장했어요')
     } catch {
       this.toast('이 브라우저에서는 영상 저장을 지원하지 않아요')

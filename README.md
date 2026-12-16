@@ -1,4 +1,4 @@
-# Word Tree
+# Letter Tree
 
 글자로 꾸미는 크리스마스 카드입니다.
 A Christmas card you dress with words.

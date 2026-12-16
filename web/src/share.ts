@@ -312,7 +312,7 @@ export async function buildCardImage(opts: {
 
   ctx.fillStyle = '#8d6b3c'
   ctx.font = `400 ${brandSize}px "Gowun Dodum", sans-serif`
-  ctx.fillText('Word Tree', W / 2, brandTop)
+  ctx.fillText('Letter Tree', W / 2, brandTop)
 
   return new Promise((resolve, reject) => {
     out.toBlob((b) => (b ? resolve(b) : reject(new Error('card encode failed'))), 'image/png')
@@ -361,7 +361,7 @@ export function clipExtension(blob: Blob): string {
 
 export function shareSupportLabel(): { native: boolean; files: boolean; record: boolean } {
   return {
-    native: canNativeShare({ url: location.href, title: 'Word Tree' }),
+    native: canNativeShare({ url: location.href, title: 'Letter Tree' }),
     files: canShareFiles(),
     record: typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement !== 'undefined',
   }
